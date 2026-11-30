@@ -27,7 +27,7 @@ const DEFAULT = {
   todayDate: null,
   words: {},
   sentencesDone: {},
-  settings: { accent: "en-US", rate: 0.9, goal: 50 },
+  settings: { accent: "en-US", rate: 0.9, goal: 50, voiceEngine: "browser", elevenVoice: "aE4DwcckP6CgAm5UAzso" },
 };
 function load() {
   try {
@@ -138,7 +138,7 @@ function pickVoice() {
     voices.find((v) => v.lang.startsWith("en"))
   );
 }
-function speak(text, rate) {
+function browserSpeak(text, rate) {
   if (!canSpeak) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
@@ -149,6 +149,92 @@ function speak(text, rate) {
   speechSynthesis.speak(u);
 }
 if (canSpeak) speechSynthesis.getVoices();
+
+/* ---- Voix ElevenLabs (optionnelle) ----
+   La clé API est saisie par l'utilisateur dans les Réglages et reste dans le
+   localStorage de son navigateur : elle n'est jamais écrite dans le code. */
+const DEFAULT_ELEVEN_VOICE = "aE4DwcckP6CgAm5UAzso";
+const ELEVEN_KEY_STORE = "anglais-facile-elevenlabs-key";
+const getElevenKey = () => {
+  try {
+    return localStorage.getItem(ELEVEN_KEY_STORE) || "";
+  } catch {
+    return "";
+  }
+};
+const setElevenKey = (k) => {
+  try {
+    k ? localStorage.setItem(ELEVEN_KEY_STORE, k) : localStorage.removeItem(ELEVEN_KEY_STORE);
+  } catch {
+    /* stockage indisponible */
+  }
+};
+const useEleven = () => state.settings.voiceEngine === "elevenlabs" && !!getElevenKey();
+const audioCache = new Map(); // évite de repayer un mot déjà généré pendant la session
+let currentAudio = null;
+let speakToken = 0;
+let lastVoiceError = 0;
+
+async function elevenAudioUrl(text) {
+  const voice = (state.settings.elevenVoice || DEFAULT_ELEVEN_VOICE).trim();
+  const cacheKey = `${voice}|${text}`;
+  if (audioCache.has(cacheKey)) return audioCache.get(cacheKey);
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`,
+    {
+      method: "POST",
+      headers: { "xi-api-key": getElevenKey(), "Content-Type": "application/json", Accept: "audio/mpeg" },
+      body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
+    }
+  );
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const j = await res.json();
+      detail = j?.detail?.message || j?.detail?.status || "";
+    } catch {
+      /* réponse non JSON */
+    }
+    const err = new Error(detail || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  const url = URL.createObjectURL(await res.blob());
+  audioCache.set(cacheKey, url);
+  return url;
+}
+function stopSpeech() {
+  speakToken++;
+  if (currentAudio) {
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  if (canSpeak) speechSynthesis.cancel();
+}
+function speak(text, rate) {
+  stopSpeech();
+  if (!useEleven()) return browserSpeak(text, rate);
+  const token = speakToken;
+  elevenAudioUrl(text)
+    .then((url) => {
+      if (token !== speakToken) return;
+      const a = new Audio(url);
+      a.preservesPitch = true;
+      a.playbackRate = Math.max(0.5, rate ?? state.settings.rate);
+      currentAudio = a;
+      a.play().catch(() => {});
+    })
+    .catch((err) => {
+      if (token !== speakToken) return;
+      if (Date.now() - lastVoiceError > 5000) {
+        lastVoiceError = Date.now();
+        const why =
+          err.status === 401 ? "clé refusée" : err.status === 404 ? "voix introuvable" : err.status === 429 ? "trop de requêtes" : "erreur";
+        toast(`ElevenLabs : ${why} — voix du navigateur utilisée`);
+      }
+      browserSpeak(text, rate);
+    });
+}
 
 /* ================= UI commune ================= */
 let toastTimer;
@@ -842,7 +928,33 @@ function viewSettings() {
     <h1 style="font-size:36px;margin-bottom:20px">Réglages ⚙️</h1>
     <div class="card settings">
       <div class="setting">
-        <label for="accent">Accent<small>Voix utilisée pour la prononciation</small></label>
+        <label for="engine">Voix<small>ElevenLabs donne une voix bien plus naturelle (utilise tes crédits)</small></label>
+        <select id="engine">
+          <option value="browser" ${st.voiceEngine !== "elevenlabs" ? "selected" : ""}>Voix du navigateur (gratuite)</option>
+          <option value="elevenlabs" ${st.voiceEngine === "elevenlabs" ? "selected" : ""}>✨ ElevenLabs</option>
+        </select>
+      </div>
+      <div id="elevenBox" ${st.voiceEngine === "elevenlabs" ? "" : "hidden"}>
+        <div class="setting">
+          <label for="elKey">Clé API ElevenLabs<small id="keyState">${
+            getElevenKey() ? "✅ Clé enregistrée dans ce navigateur" : "Colle ta clé (elle commence par sk_)"
+          }</small></label>
+          <form id="keyForm" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="elKey" type="password" autocomplete="off" placeholder="${getElevenKey() ? "••••••••" : "sk_…"}"
+              style="padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font:inherit;min-width:180px" />
+            <button class="btn sm dark" type="submit">Enregistrer</button>
+            ${getElevenKey() ? `<button class="btn sm ghost" type="button" id="delKey">Supprimer</button>` : ""}
+          </form>
+        </div>
+        <div class="setting">
+          <label for="elVoice">ID de la voix<small>Trouve-le dans ElevenLabs → Voices</small></label>
+          <input id="elVoice" value="${esc(st.elevenVoice || DEFAULT_ELEVEN_VOICE)}" autocomplete="off" spellcheck="false"
+            style="padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font:inherit;min-width:220px" />
+        </div>
+        <p class="muted" style="margin:0;padding:0 20px 14px;font-size:13px">🔒 Ta clé reste uniquement dans ce navigateur : elle n'est jamais envoyée sur GitHub, seulement à ElevenLabs pour générer l'audio.</p>
+      </div>
+      <div class="setting">
+        <label for="accent">Accent<small>Pour la voix du navigateur et la reconnaissance du micro</small></label>
         <select id="accent">
           <option value="en-US" ${st.accent === "en-US" ? "selected" : ""}>🇺🇸 Américain</option>
           <option value="en-GB" ${st.accent === "en-GB" ? "selected" : ""}>🇬🇧 Britannique</option>
@@ -853,7 +965,9 @@ function viewSettings() {
         <input type="range" id="rate" min="0.5" max="1.3" step="0.1" value="${st.rate}" />
       </div>
       <div class="setting">
-        <label>Tester la voix<small>${canSpeak ? "Synthèse vocale disponible" : "Synthèse vocale indisponible dans ce navigateur"}</small></label>
+        <label>Tester la voix<small>${
+          useEleven() ? "Voix ElevenLabs active" : canSpeak ? "Voix du navigateur active" : "Synthèse vocale indisponible dans ce navigateur"
+        }</small></label>
         <button class="btn sm" id="test">🔊 « Hello, nice to meet you! »</button>
       </div>
       <div class="setting">
@@ -871,6 +985,35 @@ function viewSettings() {
       <a href="https://github.com/RealKai42/qwerty-learner" target="_blank" rel="noopener">qwerty-learner</a> et
       <a href="https://github.com/cuixueshe/earthworm" target="_blank" rel="noopener">earthworm</a>.</p>
   </div>`;
+  $("#engine").onchange = (e) => {
+    st.voiceEngine = e.target.value;
+    save();
+    viewSettings();
+    if (st.voiceEngine === "elevenlabs" && !getElevenKey()) $("#elKey").focus();
+  };
+  $("#keyForm").onsubmit = (e) => {
+    e.preventDefault();
+    const k = $("#elKey").value.trim();
+    if (!k) return;
+    setElevenKey(k);
+    audioCache.clear();
+    toast("Clé enregistrée");
+    viewSettings();
+    speak("Hello, nice to meet you!");
+  };
+  const del = $("#delKey");
+  if (del)
+    del.onclick = () => {
+      setElevenKey("");
+      audioCache.clear();
+      toast("Clé supprimée");
+      viewSettings();
+    };
+  $("#elVoice").onchange = (e) => {
+    st.elevenVoice = e.target.value.trim() || DEFAULT_ELEVEN_VOICE;
+    save();
+    speak("Hello, nice to meet you!");
+  };
   $("#accent").onchange = (e) => {
     st.accent = e.target.value;
     save();
@@ -914,7 +1057,7 @@ function render() {
   const [, name = "", param] = location.hash.replace(/^#/, "").split("/");
   const view = routes[name] || viewHome;
   keyHandler = null;
-  if (canSpeak) speechSynthesis.cancel();
+  stopSpeech();
   view(param);
   const navKey = ["sentences", "progress", "settings"].includes(name) ? name : name === "" || name === "theme" ? "home" : null;
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
