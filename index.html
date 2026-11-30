@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Anglais Facile</title>
+  <meta name="description" content="Apprends l'anglais en français : cartes mémoire, quiz, dictée, prononciation et phrases." />
+  <meta name="theme-color" content="#1d2340" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🇬🇧</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="brand" aria-label="Accueil">
+      <span class="brand-mark">Aa</span>
+      <span class="brand-name">Anglais<b>Facile</b></span>
+    </a>
+    <nav class="nav" aria-label="Navigation principale">
+      <a href="#/" data-nav="home"><span aria-hidden="true">🏠</span>Accueil</a>
+      <a href="#/sentences" data-nav="sentences"><span aria-hidden="true">🧩</span>Phrases</a>
+      <a href="#/progress" data-nav="progress"><span aria-hidden="true">📈</span>Progrès</a>
+      <a href="#/settings" data-nav="settings"><span aria-hidden="true">⚙️</span>Réglages</a>
+    </nav>
+    <div class="chips" id="chips"></div>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/data.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
